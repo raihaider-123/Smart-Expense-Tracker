@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Smart Expense Tracker</title>
+<link rel="manifest" href="manifest.json">
+
+<script>
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js')
+        .then(reg => console.log('PWA Setup Success!', reg))
+        .catch(err => console.log('PWA Setup Error:', err));
+    });
+  }
+</script>
+<!-- ===== LIBRARIES ===== -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<!-- ===== FONTS ===== -->
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700&display=swap" rel="stylesheet">
+
+<!-- ===== STYLES ===== -->
+<style>
+/* GLOBAL */
+* { margin:0; padding:0; box-sizing:border-box; font-family:'Inter',Arial,sans-serif; scroll-behavior:smooth;}
+body { background:#0f172a; color:#fff; font-size:16px; transition:0.3s;}
+button { cursor:pointer; transition:0.3s;}
+h2,h3,p { transition:0.3s;}
+a { text-decoration:none; cursor:pointer; }
+
+/* LOGIN PAGE */
+#loginPage { height:100vh; display:flex; align-items:center; justify-content:center; background:linear-gradient(135deg,#020617,#0f172a);}
+.login-box { background:#1e293b; padding:45px 40px; border-radius:18px; width:90%; max-width:400px; box-shadow:0 15px 50px rgba(0,0,0,0.6); text-align:center; transform:scale(0.95); opacity:0; transition:0.5s;}
+#loginPage.active .login-box { transform:scale(1); opacity:1;}
+.login-box h2 { margin-bottom:30px; font-size:2rem; color:#6366f1; letter-spacing:1px;}
+.login-box input { width:100%; padding:14px; margin:12px 0; border:none; border-radius:10px; background:#020617; color:#fff; font-size:1rem;}
+.login-box input:focus { outline:2px solid #6366f1;}
+.login-box button { width:100%; padding:14px; margin-top:20px; border:none; border-radius:10px; background:#6366f1; color:#fff; font-weight:600; font-size:1rem;}
+.login-box button:hover { background:#4f46e5; transform:scale(1.05);}
+.login-box .secondary-btn { background:#334155; margin-top:10px; }
+.login-box .secondary-btn:hover { background:#1f2937; }
+
+/* LOADING ANIMATION */
+#loading { position:fixed; inset:0; background:rgba(0,0,0,0.5); display:flex; justify-content:center; align-items:center; z-index:200; opacity:0; visibility:hidden; transition:0.3s;}
+#loading.active { opacity:1; visibility:visible;}
+.spinner { border:6px solid #f3f3f3; border-top:6px solid #6366f1; border-radius:50%; width:50px; height:50px; animation:spin 1s linear infinite;}
+@keyframes spin { 100% { transform:rotate(360deg); } }
+
+/* APP LAYOUT */
+#app { display:none; height:100vh; opacity:0; transform:translateX(20px); transition:0.5s;}
+#app.active { display:flex; flex-direction:column; opacity:1; transform:translateX(0);}
+.layout { display:flex; flex:1; min-height:100vh; flex-direction:row; }
+
+/* SIDEBAR */
+.sidebar { width:240px; background:#020617; padding:25px 15px; border-right:1px solid #1f2937; display:flex; flex-direction:column; gap:15px; transition:0.3s;}
+.sidebar h2 { margin-bottom:15px; color:#6366f1; text-align:center;}
+.sidebar button,.sidebar a { display:block; padding:12px; border-radius:10px; background:#111827; color:#fff; text-align:center; transition:0.3s; font-weight:500;}
+.sidebar button:hover,.sidebar a:hover { background:#1e293b; transform:translateX(5px); }
+
+/* MAIN CONTENT */
+.main { flex:1; padding:20px; overflow:auto; scroll-behavior:smooth; }
+
+/* CARDS */
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:20px; margin-bottom:25px;}
+.card { background:#1e293b; padding:20px; border-radius:16px; box-shadow:0 5px 25px rgba(0,0,0,0.5); text-align:center; transform:translateY(20px); opacity:0; animation:cardFade 0.6s forwards;}
+@keyframes cardFade { to { transform:translateY(0); opacity:1; } }
+.card p { font-size:0.95rem; margin-bottom:10px; color:rgba(255,255,255,0.7); }
+.card h2 { font-size:1.9rem; color:#fff; text-shadow:0 0 8px #6366f1,0 0 10px #6366f1; transition:0.3s;}
+.card h2.green { color:#22c55e; text-shadow:0 0 8px #22c55e; }
+.card h2.red { color:#ef4444; text-shadow:0 0 8px #ef4444; }
+
+/* CHARTS */
+.chart-section { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:20px; margin-bottom:25px;}
+.chart-container { background:#1e293b; border-radius:18px; padding:20px; height:300px; display:flex; flex-direction:column; align-items:center; justify-content:center; opacity:0; transform:translateY(20px); animation:chartFade 0.7s forwards;}
+@keyframes chartFade { to { opacity:1; transform:translateY(0); } }
+.chart-container h3 { margin-bottom:10px; color:#6366f1; text-shadow:0 0 6px #6366f1; text-align:center; }
+.chart-container canvas { width:100% !important; height:100% !important; }
+
+/* TABLE */
+table { width:100%; border-collapse:collapse; background:#1e293b; border-radius:12px; overflow:hidden; margin-top:15px; font-size:0.95rem;}
+th, td { padding:12px; border-bottom:1px solid #374151; text-align:center;}
+th { background:#111827; color:#6366f1; }
+td button { padding:5px 10px; border:none; border-radius:6px; background:#ef4444; color:#fff; transition:0.3s;}
+td button:hover { background:#dc2626; transform:scale(1.1);}
+tbody tr:hover { background:rgba(255,255,255,0.05); transition:0.3s; }
+
+/* MODAL */
+.modal { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); backdrop-filter:blur(5px); justify-content:center; align-items:center; z-index:100; opacity:0; transform:scale(0.95); transition:0.4s;}
+.modal.active { display:flex; opacity:1; transform:scale(1);}
+.modal-box { background:#1e293b; padding:25px; border-radius:18px; width:90%; max-width:380px; display:flex; flex-direction:column; gap:12px; animation:modalFade 0.5s ease forwards;}
+@keyframes modalFade { from { opacity:0; transform:translateY(-20px);} to {opacity:1; transform:translateY(0);} }
+.modal-box input,.modal-box select { width:100%; padding:12px; border-radius:8px; background:#020617; color:#fff; border:none; font-size:1rem; transition:0.3s;}
+.modal-box input:focus,.modal-box select:focus { outline:2px solid #6366f1; }
+.modal-box button { padding:12px; border-radius:10px; border:none; background:#6366f1; color:#fff; font-weight:600; transition:0.3s;}
+.modal-box button:hover { background:#4f46e5; transform:scale(1.05); }
+
+/* ACCOUNT CARD */
+.account-card { background:#1e293b; padding:20px; border-radius:18px; margin-bottom:20px; display:flex; flex-direction:column; gap:10px; }
+
+/* LIGHT MODE */
+body.light { background:#f1f5f9; color:#111; }
+body.light .sidebar { background:#e2e8f0; }
+body.light .card, body.light .chart-container, body.light table, body.light .account-card { background:#fff; color:#111; }
+body.light th { background:#f3f4f6; color:#111; }
+
+/* RTL */
+body.rtl { direction:rtl; }
+
+/* RESPONSIVE */
+@media(max-width:1024px){ .chart-container{height:250px;} }
+@media(max-width:768px){
+    .layout{flex-direction:column;}
+    .sidebar{width:100%;flex-direction:row;justify-content:space-around;gap:5px;padding:15px;}
+    .sidebar h2{display:none;}
+    .main{padding:15px;}
+    .cards{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:15px;}
+    .chart-section{grid-template-columns:1fr;gap:15px;}
+    .modal-box{padding:20px;}
+}
+@media(max-width:480px){ .chart-container{height:200px;} }
+</style>
+</head>
+<body>
+  <!-- ===== LOGIN PAGE ===== -->
+<div id="loginPage" class="active">
+  <div class="login-box">
+   <h2>Smart Expense Tracker</h2>
+    <input placeholder="Username" id="username">
+    <input type="password" placeholder="Password" id="password">
+    <button onclick="login()">Sign In</button>
+    <button class="secondary-btn" onclick="signup()">Sign Up</button>
+  </div>
+</div>
+
+<!-- ===== LOADING OVERLAY ===== -->
+<div id="loading">
+  <div class="spinner"></div>
+</div>
+
+<!-- ===== MAIN APP ===== -->
+<div id="app">
+  <div class="layout">
+    
+    <!-- SIDEBAR -->
+    <div class="sidebar">
+      <h2>Smart Expense Tracker</h2>
+      <button onclick="openModal()" id="addTransactionBtn">+ Add Transaction</button>
+      <a onclick="show('dashboard')" id="dashboardLink">Dashboard</a>
+      <a onclick="show('budgets')" id="budgetsLink">Budgets</a>
+      <a onclick="show('savings')" id="savingsLink">Savings Goals</a>
+      <a onclick="show('account')" id="accountLink">Account</a>
+      <a onclick="show('reports')" id="reportsLink">Reports</a>
+    </div>
+    
+    <!-- MAIN CONTENT -->
+    <div class="main">
+      <!-- DASHBOARD -->
+      <div id="dashboard">
+        <div class="cards">
+          <div class="card">
+            <p id="balanceLabel">Balance</p>
+            <h2 id="balance">0</h2>
+          </div>
+          <div class="card">
+            <p id="incomeLabel">Income</p>
+            <h2 id="income" class="green">0</h2>
+          </div>
+          <div class="card">
+            <p id="expenseLabel">Expense</p>
+            <h2 id="expense" class="red">0</h2>
+          </div>
+        </div>
+
+        <div class="chart-section">
+          <div class="chart-container">
+            <h3 id="categoryChartTitle">Category Distribution</h3>
+            <canvas id="pie"></canvas>
+          </div>
+          <div class="chart-container">
+            <h3 id="barChartTitle">Income vs Expense</h3>
+            <canvas id="bar"></canvas>
+          </div>
+        </div>
+
+        <table>
+          <thead>
+            <tr>
+              <th id="thDate">Date</th>
+              <th id="thType">Type</th>
+              <th id="thCategory">Category</th>
+              <th id="thAmount">Amount</th>
+              <th id="thCurrency">Currency</th>
+              <th id="thAction">Action</th>
+            </tr>
+          </thead>
+          <tbody id="table"></tbody>
+        </table>
+      </div>
+
+      <!-- REPORTS -->
+      <div id="reports" style="display:none;">
+        <h2 id="reportsTitle">Reports</h2>
+        <div style="margin-bottom:15px;">
+          <button onclick="downloadPDF()" id="downloadPDFBtn">Download PDF</button>
+          <button onclick="downloadExcel()" id="downloadExcelBtn">Download Excel</button>
+        </div>
+      </div>
+
+      <!-- BUDGETS -->
+      <div id="budgets" style="display:none;">
+        <h2 id="budgetsTitle">Budgets</h2>
+        <div style="background: #1e293b; padding: 15px; border-radius: 8px; margin-bottom: 20px; border: 1px solid #4e4eff;">
+            <select id="budget-category" style="padding: 8px; border-radius: 4px; background: #0f172a; color: white; border: 1px solid #4e4eff;">
+                <option value="Shopping">Shopping</option>
+                <option value="Bills">Bills</option>
+                <option value="Travel">Travel</option>
+                <option value="Entertainment">Entertainment</option>
+                <option value="Others">Others</option>
+            </select>
+            <input type="number" id="budget-limit-input" placeholder="Set Limit" style="padding: 8px; border-radius: 4px; border: 1px solid #4e4eff; background: #0f172a; color: white;">
+            <button onclick="saveBudgetLimit()" style="padding: 8px 15px; background: #4e4eff; color: white; border: none; border-radius: 4px; cursor: pointer;">Save</button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+             <th id="budgetCat">Category</th>
+              <th id="budgetLimit">Budget</th>
+              <th id="budgetSpent">Spent</th>
+              <th id="budgetRemaining">Remaining</th>
+            </tr>
+          </thead>
+          <tbody id="budgetTable"></tbody>
+        </table>
+      </div>
+
+      <!--my saving goals-->
+    <div id="savings" class="page-content" style="display:none; padding: 20px;">
+    <div class="card" style="background: #1e293b; padding: 25px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.3);">
+        <h2 style="color: #fff; margin-bottom: 20px;">🎯 My Savings Goals</h2>
+        
+        <div style="background: #0f172a; padding: 15px; border-radius: 10px; margin-bottom: 20px; border: 1px dashed #3498db;">
+            <p style="color: #3498db; margin-top: 0;"><b>Settings: Change Goal</b></p>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                <input type="text" id="newGoalTitle" placeholder="Goal Name (e.g. iPhone)" style="padding: 8px; border-radius: 5px; border: 1px solid #334155; background: #1e293b; color: white; flex: 1;">
+                <input type="number" id="newTargetAmt" placeholder="Target Amount" style="padding: 8px; border-radius: 5px; border: 1px solid #334155; background: #1e293b; color: white; flex: 1;">
+                <button onclick="setNewGoal()" style="padding: 8px 15px; background: #e67e22; color: white; border: none; border-radius: 5px; cursor: pointer; font-weight: bold;">Set New Goal</button>
+            </div>
+        </div>
+
+        <div class="goal-item">
+            <h3 id="goalTitle" style="color: #3498db; margin-bottom: 5px;">Anythings</h3>
+            <p style="color: #94a3b8; font-size: 0.9rem;">
+                Target: <b><span id="targetAmt">others</span> PKR</b> | 
+                Saving: <b><span id="savedAmt">others amount</span> PKR</b>
+            </p>
+            
+            <div style="width: 100%; background: #334155; border-radius: 20px; height: 30px; margin: 20px 0; overflow: hidden; border: 1px solid #475569;">
+                <div id="progressBar" style="width: 30%; background: linear-gradient(90deg, #2ecc71, #27ae60); height: 100%; transition: width 0.8s ease-in-out; text-align: center; color: white; font-weight: bold; line-height: 30px; font-size: 14px;">
+                    0%
+                </div>
+            </div>
+            
+            <p id="remainingText" style="color: #2ecc71; font-weight: 500; margin-bottom: 20px;"></p>
+            
+            <div style="display: flex; gap: 10px; align-items: center;">
+                <input type="number" id="addSavingsInput" placeholder="Add Amount..." style="padding: 12px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; flex: 1;">
+                <button onclick="updateSavings()" style="padding: 12px 25px; background: #3498db; color: white; border: none; border-radius: 8px; cursor: pointer; font-weight: bold;">Add to Goal</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+      <!-- ACCOUNT -->
+      <div id="account" style="display:none;">
+        <div class="account-card">
+          <h3 id="preferencesLabel">Preferences</h3>
+          <label id="languageLabel">Language</label>
+          <select id="language">
+            <option value="en">English</option>
+            <option value="ur">Urdu</option>
+            <option value="fr">French</option>
+            <option value="es">Spanish</option>
+          </select>
+          <button onclick="changeLanguage()" id="updateLanguageBtn">Update Language</button>
+
+          <label id="themeLabel">Theme</label>
+          <select id="theme">
+            <option value="dark">Dark</option>
+            <option value="light">Light</option>
+          </select>
+          <button onclick="changeTheme()" id="updateThemeBtn">Update Theme</button>
+        </div>
+
+        <div class="account-card">
+          <button onclick="logout()" id="logoutBtn">Logout</button>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<!-- ===== MODAL FOR ADDING TRANSACTION ===== -->
+<div class="modal" id="modal">
+  <div class="modal-box">
+    <select id="type">
+      <option value="income">Income</option>
+      <option value="expense">Expense</option>
+    </select>
+
+    <select id="cat">
+      <option value="" disabled selected>Select Category</option>
+      <option>Shopping</option>
+      <option>Bills</option>
+      <option>Travel</option>
+      <option>Entertainment</option>
+      <option>Others</option>
+    </select>
+
+    <input id="amount" type="number" placeholder="Amount">
+
+    <select id="currency">
+      <option value="PKR">PKR</option>
+      <option value="USD">USD</option>
+      <option value="EUR">EUR</option>
+      <option value="GBP">GBP</option>
+    </select>
+
+    <button onclick="add()">Add</button>
+    <button onclick="closeModal()">Cancel</button>
+  </div>
+</div>
+<script>
+// ===== LANGUAGE DATA =====
+const translations = {
+    en: {
+        loginTitle:"Smart Expense Tracker",
+        sidebarTitle:"Smart Expense Tracker",
+        addTransaction:"+ Add Transaction",
+        dashboard:"Dashboard",
+        reports:"Reports",
+        budgets:"Budgets",
+        account:"Account",
+        balance:"Balance",
+        income:"Income",
+        expense:"Expense",
+        categoryDistribution:"Category Distribution",
+        incomeVsExpense:"Income vs Expense",
+        date:"Date",
+        type:"Type",
+        category:"Category",
+        amount:"Amount",
+        currency:"Currency",
+        action:"Action",
+        reportsTitle:"Reports",
+        downloadPDF:"Download PDF",
+        downloadExcel:"Download Excel",
+        budgetsTitle:"Budgets",
+        budgetCategory:"Category",
+        budgetLimit:"Budget",
+        budgetSpent:"Spent",
+        budgetRemaining:"Remaining",
+        preferences:"Preferences",
+        language:"Language",
+        theme:"Theme",
+        updateLanguage:"Update Language",
+        updateTheme:"Update Theme",
+        logout:"Logout",
+        selectCategory:"Select Category",
+        enterValid:"Enter valid data"
+    },
+    ur: {
+        loginTitle:"سمارٹ اخراجات ٹریکر",
+        sidebarTitle:"سمارٹ اخراجات ٹریکر",
+        addTransaction:"+ ٹرانزیکشن شامل کریں",
+        dashboard:"ڈیش بورڈ",
+        reports:"رپورٹس",
+        budgets:"بجٹس",
+        account:"اکاؤنٹ",
+        balance:"بیلنس",
+        income:"آمدنی",
+        expense:"اخراجات",
+        categoryDistribution:"زمرہ بندی کا جائزہ",
+        incomeVsExpense:"آمدنی بمقابلہ اخراجات",
+        date:"تاریخ",
+        type:"قسم",
+        category:"زمرہ",
+        amount:"رقم",
+        currency:"کرنسی",
+        action:"عمل",
+        reportsTitle:"رپورٹس",
+        downloadPDF:"پی ڈی ایف ڈاؤن لوڈ کریں",
+        downloadExcel:"ایکسسل ڈاؤن لوڈ کریں",
+        budgetsTitle:"بجٹس",
+        budgetCategory:"زمرہ",
+        budgetLimit:"بجٹ",
+        budgetSpent:"خرچ شدہ",
+        budgetRemaining:"بقیہ",
+        preferences:"ترجیحات",
+        language:"زبان",
+        theme:"تھیم",
+        updateLanguage:"زبان اپ ڈیٹ کریں",
+        updateTheme:"تھیم اپ ڈیٹ کریں",
+        logout:"لاگ آؤٹ",
+        selectCategory:"زمرہ منتخب کریں",
+        enterValid:"صحیح ڈیٹا درج کریں"
+    },
+    fr: {
+        loginTitle:"Suivi des dépenses",
+        sidebarTitle:"Suivi des dépenses",
+        addTransaction:"+ Ajouter Transaction",
+        dashboard:"Tableau de bord",
+        reports:"Rapports",
+        budgets:"Budgets",
+        account:"Compte",
+        balance:"Solde",
+        income:"Revenu",
+        expense:"Dépense",
+        categoryDistribution:"Répartition par catégorie",
+        incomeVsExpense:"Revenu vs Dépense",
+        date:"Date",
+        type:"Type",
+        category:"Catégorie",
+        amount:"Montant",
+        currency:"Devise",
+        action:"Action",
+        reportsTitle:"Rapports",
+        downloadPDF:"Télécharger PDF",
+        downloadExcel:"Télécharger Excel",
+        budgetsTitle:"Budgets",
+        budgetCategory:"Catégorie",
+        budgetLimit:"Budget",
+        budgetSpent:"Dépensé",
+        budgetRemaining:"Restant",
+        preferences:"Préférences",
+        language:"Langue",
+        theme:"Thème",
+        updateLanguage:"Mettre à jour la langue",
+        updateTheme:"Mettre à jour le thème",
+        logout:"Se déconnecter",
+        selectCategory:"Sélectionner Catégorie",
+        enterValid:"Entrez des données valides"
+    },
+    es: {
+        loginTitle:"Rastreador de Gastos Inteligente",
+        sidebarTitle:"Rastreador de Gastos Inteligente",
+        addTransaction:"+ Agregar Transacción",
+        dashboard:"Tablero",
+        reports:"Informes",
+        budgets:"Presupuestos",
+        account:"Cuenta",
+        balance:"Saldo",
+        income:"Ingresos",
+        expense:"Gastos",
+        categoryDistribution:"Distribución por Categoría",
+        incomeVsExpense:"Ingresos vs Gastos",
+        date:"Fecha",
+        type:"Tipo",
+        category:"Categoría",
+        amount:"Cantidad",
+        currency:"Moneda",
+        action:"Acción",
+        reportsTitle:"Informes",
+        downloadPDF:"Descargar PDF",
+        downloadExcel:"Descargar Excel",
+        budgetsTitle:"Presupuestos",
+        budgetCategory:"Categoría",
+        budgetLimit:"Presupuesto",
+        budgetSpent:"Gastado",
+        budgetRemaining:"Restante",
+        preferences:"Preferencias",
+        language:"Idioma",
+        theme:"Tema",
+        updateLanguage:"Actualizar Idioma",
+        updateTheme:"Actualizar Tema",
+        logout:"Cerrar sesión",
+        selectCategory:"Seleccione Categoría",
+        enterValid:"Ingrese datos válidos"
+    }
+};
+
+// ===== DOM ELEMENTS =====
+const loginPage = document.getElementById("loginPage");
+const app = document.getElementById("app");
+const loading = document.getElementById("loading");
+let data = [];
+let currentLang = "en";
+let currentTheme = "dark";
+
+async function apiRequest(url, options = {}) {
+  const response = await fetch(url, {
+    headers: { "Content-Type": "application/json" },
+    ...options
+  });
+  if (!response.ok) {
+    let message = `Request failed: ${response.status}`;
+    try {
+      const errorData = await response.json();
+      if (errorData && errorData.message) message = errorData.message;
+    } catch (e) {}
+    const error = new Error(message);
+    error.status = response.status;
+    throw error;
+  }
+  return response.json();
+}
+
+async function loadTransactions() {
+  data = await apiRequest("/api/transactions");
+}
+
+async function loadPreferences() {
+  const prefs = await apiRequest("/api/preferences");
+  currentLang = prefs.lang || "en";
+  currentTheme = prefs.theme || "dark";
+  document.getElementById("language").value = currentLang;
+  document.getElementById("theme").value = currentTheme;
+  applyBodyClasses();
+}
+
+async function savePreferences() {
+  const prefs = await apiRequest("/api/preferences", {
+    method: "PUT",
+    body: JSON.stringify({ lang: currentLang, theme: currentTheme })
+  });
+  currentLang = prefs.lang;
+  currentTheme = prefs.theme;
+}
+
+function applyBodyClasses() {
+  document.body.classList.remove("light", "rtl");
+  if (currentTheme === "light") document.body.classList.add("light");
+  if (currentLang === "ur") document.body.classList.add("rtl");
+}
+
+// ===== LOGIN FUNCTION =====
+function getCredentials() {
+  const username = String(document.getElementById("username").value || "").trim();
+  const password = String(document.getElementById("password").value || "");
+  return { username, password };
+}
+
+function showLogin() {
+  loginPage.style.display = "flex";
+  loginPage.classList.add("active");
+  app.style.display = "none";
+}
+
+function showApp() {
+  loginPage.classList.remove("active");
+  loading.classList.add("active");
+  setTimeout(() => {
+    loginPage.style.display = "none";
+    app.style.display = "flex";
+    app.classList.add("active");
+    loading.classList.remove("active");
+  }, 350);
+}
+
+async function login(){
+  const { username, password } = getCredentials();
+  if (!username || !password) {
+    alert("Please enter username and password");
+    return;
+  }
+
+  try {
+    await apiRequest("/api/auth/signin", {
+      method: "POST",
+      body: JSON.stringify({ username, password })
+    });
+    await loadPreferences();
+    await loadTransactions();
+    showApp();
+    render();
+  } catch (error) {
+    alert(error.message || "Signin failed");
+    showLogin();
+  }
+}
+
+async function signup(){
+  const { username, password } = getCredentials();
+  if (!username || !password) {
+    alert("Please enter username and password");
+    return;
+  }
+
+  try {
+    await apiRequest("/api/auth/signup", {
+      method: "POST",
+      body: JSON.stringify({ username, password })
+    });
+    await loadPreferences();
+    await loadTransactions();
+    showApp();
+    render();
+    alert("Signup successful");
+  } catch (error) {
+    alert(error.message || "Signup failed");
+    showLogin();
+  }
+}
+function showcustomAlert(msg) {
+    const alertBox = document.getElementById('customAlert');
+    const alertText = document.getElementById('alertText');
+    
+    alertText.innerText = msg;
+    alertBox.style.display = 'block'; 
+
+    setTimeout(() => {
+        alertBox.style.display = 'none';
+    }, 3000);
+}
+// ===== SHOW SECTIONS =====
+function show(id){
+    ["dashboard","reports","budgets","savings","account"].forEach(sec=>document.getElementById(sec).style.display="none");
+    document.getElementById(id).style.display="block";
+}
+
+// ===== MODAL FUNCTIONS =====
+const modal = document.getElementById("modal");
+function openModal(){modal.classList.add("active");}
+function closeModal(){modal.classList.remove("active");}
+
+// ===== ADD/DELETE TRANSACTION =====
+async function add(){
+    let t = type.value, c = cat.value, a = Number(amount.value), cur = currency.value;
+    if(!a || !c){ alert(translations[currentLang].enterValid); return; }
+  try {
+    await apiRequest("/api/transactions", {
+      method: "POST",
+      body: JSON.stringify({ t, c, a, cur, date: new Date().toLocaleDateString() })
+    });
+    await loadTransactions();
+    closeModal();
+    render();
+  } catch (error) {
+    alert("Failed to save transaction");
+  }
+}
+async function del(id){
+  try {
+    await apiRequest(`/api/transactions/${id}`, { method: "DELETE" });
+    await loadTransactions();
+    render();
+  } catch (error) {
+    alert("Failed to delete transaction");
+  }
+}
+// saving budget
+async function saveBudgetLimit() {
+    const category = document.getElementById('budget-category').value;
+    const limit = document.getElementById('budget-limit-input').value;
+
+    if (!category || !limit) {
+        alert("Please select category and enter limit!");
+        return;
+    }
+
+    try {
+        // Ensure URL matches your server.js route
+        const response = await fetch("/setBudgets", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ category, limit })
+        });
+
+        const data = await response.json();
+
+        if (data.success) {
+            alert("✅ " + data.message);
+            location.reload(); 
+        } else {
+            alert("❌ Error: " + data.message);
+        }
+    } catch (error) {
+        console.error("Connection error:", error);
+        alert("Server connection failed!");
+    }
+}
+// ===== RENDER DASHBOARD =====
+function render(){
+    // TRANSACTION TABLE
+    table.innerHTML="";
+    let income=0, expense=0;
+    data.forEach((d,i)=>{
+      if(d.t==="income") income+=Number(d.a); else expense+=Number(d.a);
+        table.innerHTML+=`<tr>
+        <td>${d.date}</td><td>${d.t}</td><td>${d.c}</td><td>${d.a}</td><td>${d.cur}</td>
+      <td><button onclick="del(${d.id})">${translations[currentLang].action}</button></td></tr>`;
+    });
+    
+    balance.innerText=(income-expense).toFixed(2);
+    document.getElementById("income").innerText=income.toFixed(2);
+    document.getElementById("expense").innerText=expense.toFixed(2);
+    drawCharts();
+    renderBudgets();
+   // translateUI();
+}
+
+// ===== CHARTS =====
+let pieChart, barChart;
+function drawCharts(){
+    let totals={Shopping:0,Bills:0,Travel:0,Entertainment:0,Others:0};
+  data.forEach(d=>{totals[d.c]=(totals[d.c]||0)+Number(d.a);});
+    let labels=Object.keys(totals), values=Object.values(totals);
+
+    if(pieChart) pieChart.destroy();
+    pieChart = new Chart(pie,{
+        type:"doughnut",
+        data:{labels,datasets:[{data:values,backgroundColor:["#6366f1","#22c55e","#f87171","#fbbf24","#10b981"]}]},
+        options:{responsive:true,maintainAspectRatio:false,plugins:{tooltip:{enabled:true}}}
+    });
+
+    if(barChart) barChart.destroy();
+    barChart = new Chart(bar,{
+        type:"bar",
+        data:{labels,datasets:[{label:"Amount",data:values,backgroundColor:"#22c55e"}]},
+        options:{responsive:true,maintainAspectRatio:false,scales:{y:{beginAtZero:true}}}
+    });
+}
+
+// ===== BUDGETS =====
+async function renderBudgets() {
+    const budgetTable = document.getElementById("budgetTable");
+    if (!budgetTable) return;
+    // 1. Table ko bilkul saaf karein
+    budgetTable.innerHTML = "";
+    try {
+        // 2. Database se limits mangwayein
+        const budgetRes = await fetch("/getBudgets");
+        const budgetData = await budgetRes.json();
+        
+        let dbLimits = {};
+        if (budgetData.success && budgetData.budgets) {
+            budgetData.budgets.forEach(b => {
+                dbLimits[b.category] = b.limit_amount;
+            });
+        }
+
+        // 3. (Spent) calculate karein
+        let spent = { Shopping: 0, Bills: 0, Travel: 0, Entertainment: 0, Others: 0 };
+        if (typeof data !== 'undefined') {
+            data.forEach(d => {
+                if (d.t === "expense" && spent.hasOwnProperty(d.c)) {
+                    spent[d.c] += Number(d.a);
+                }
+            });
+        }
+
+        // 4. only one time loop run
+        for (let cat in spent) {
+            let limit = dbLimits[cat] || 1000; 
+            let totalSpent = spent[cat];
+            let remaining = limit - totalSpent;
+            let percentageUsed = (totalSpent / limit) * 100;
+            let isOver = remaining < 0;
+            let isWarning = percentageUsed >= 90 && percentageUsed < 100;
+
+            // --- POPUP ALERT LOGIC ---
+            if (isWarning) {
+                alert(`⚠️ Warning: You have used ${percentageUsed.toFixed(0)}% of your ${cat} budget!`);
+            } else if (isOver) {
+                alert(`🚨 Alert: Budget exceeded for ${cat}!`);
+            }
+
+            let row = document.createElement("tr");
+            
+            // Visual Colors
+            if (isOver) row.style.backgroundColor = "rgba(239, 68, 68, 0.2)";
+            else if (isWarning) row.style.backgroundColor = "rgba(251, 191, 36, 0.2)";
+
+            row.innerHTML = `
+                <td>${cat}</td>
+                <td>${limit}</td>
+                <td>${totalSpent.toFixed(2)}</td>
+                <td style="color: ${isOver ? '#ff4d4d' : (isWarning ? '#fbbf24' : '#4ade80')}; font-weight: bold;">
+                    ${remaining.toFixed(2)} ${isWarning ? '⚠️' : (isOver ? '🚨' : '')}
+                </td>
+            `;
+            budgetTable.appendChild(row);
+        }
+    } catch (error) {
+        console.error("Budget Error:", error);
+    }
+}
+
+// ===== REPORTS =====
+async function downloadPDF(){
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    doc.setFontSize(16);
+    doc.text(translations[currentLang].reportsTitle,14,20);
+    doc.addImage(pie.toDataURL(),'PNG',14,30,80,60);
+    doc.addImage(bar.toDataURL(),'PNG',110,30,80,60);
+    let y=100; doc.setFontSize(12);
+    data.forEach(d=>{
+        doc.text(`${d.date} | ${d.t} | ${d.c} | ${d.a} | ${d.cur}`,14,y); y+=10;
+        if(y>280){doc.addPage();y=20;}
+    });
+    doc.save("Finance_Report.pdf");
+}
+function downloadExcel(){
+    let ws=XLSX.utils.json_to_sheet(data.map(d=>({Date:d.date,Type:d.t,Category:d.c,Amount:d.a,Currency:d.cur})));
+    let wb=XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,"Report");
+    XLSX.writeFile(wb,"Finance_Report.xlsx");
+}
+
+// ===== THEME & LANGUAGE =====
+async function changeTheme(){
+  currentTheme=document.getElementById("theme").value;
+  try {
+    await savePreferences();
+    applyBodyClasses();
+    render();
+  } catch (error) {
+    alert("Failed to save theme");
+  }
+}
+async function changeLanguage(){
+    currentLang=document.getElementById("language").value;
+  try {
+    await savePreferences();
+    applyBodyClasses();
+    render();
+  } catch (error) {
+    alert("Failed to save language");
+  }
+}
+// ===== TRANSLATE UI =====
+function translateUI(){
+    let t=translations[currentLang];
+    //loginTitle.innerText=t.loginTitle;
+    sidebarTitle.innerText=t.sidebarTitle;
+    addTransactionBtn.innerText=t.addTransaction;
+    dashboardLink.innerText=t.dashboard;
+    reportsLink.innerText=t.reports;
+    budgetsLink.innerText=t.budgets;
+    accountLink.innerText=t.account;
+    balanceLabel.innerText=t.balance;
+    incomeLabel.innerText=t.income;
+    expenseLabel.innerText=t.expense;
+    categoryChartTitle.innerText=t.categoryDistribution;
+    barChartTitle.innerText=t.incomeVsExpense;
+    thDate.innerText=t.date;
+    thType.innerText=t.type;
+    thCategory.innerText=t.category;
+    thAmount.innerText=t.amount;
+    thCurrency.innerText=t.currency;
+    thAction.innerText=t.action;
+    reportsTitle.innerText=t.reportsTitle;
+    downloadPDFBtn.innerText=t.downloadPDF;
+    downloadExcelBtn.innerText=t.downloadExcel;
+    budgetsTitle.innerText=t.budgetsTitle;
+    budgetCat.innerText=t.budgetCategory;
+    budgetLimit.innerText=t.budgetLimit;
+    budgetSpent.innerText=t.budgetSpent;
+    budgetRemaining.innerText=t.budgetRemaining;
+    preferencesLabel.innerText=t.preferences;
+    languageLabel.innerText=t.language;
+    themeLabel.innerText=t.theme;
+    updateLanguageBtn.innerText=t.updateLanguage;
+    updateThemeBtn.innerText=t.updateTheme;
+    logoutBtn.innerText=t.logout;
+}
+
+// ===== LOGOUT =====
+async function logout(){
+    try {
+        await apiRequest("/api/auth/logout", { method: "POST" });
+    } catch (error) {}
+
+    data = [];
+    showLogin();
+}
+
+// ===== INITIAL LOAD =====
+window.onload = async ()=>{
+  try {
+    await apiRequest("/api/auth/me");
+    await loadPreferences();
+    await loadTransactions();
+    showApp();
+    // 
+await renderBudgets();
+  } catch (error) {
+    showLogin();
+    translateUI();
+  }
+};
+
+// --- ADVANCED SAVINGS LOGIC ---
+
+// 1. Data load karein (Memory se uthayen ya default values set karein)
+let goalName = localStorage.getItem('goalName') || "Naya Laptop";
+let targetAmount = parseInt(localStorage.getItem('targetAmount')) || 50000;
+let savedAmount = parseInt(localStorage.getItem('mySavings')) || 15000;
+
+window.addEventListener('load', () => {
+    updateUI(); 
+});
+
+// New Target and goal set
+window.setNewGoal = function() {
+    const newName = document.getElementById('newGoalTitle').value;
+    const newTarget = document.getElementById('newTargetAmt').value;
+
+    if (newName !== "" && newTarget > 0) {
+        goalName = newName;
+        targetAmount = parseInt(newTarget);
+        savedAmount = 0; // savings reset (optional)
+
+        // Memory mein save karein
+        localStorage.setItem('goalName', goalName);
+        localStorage.setItem('targetAmount', targetAmount);
+        localStorage.setItem('mySavings', savedAmount);
+
+        updateUI();
+        document.getElementById('newGoalTitle').value = "";
+        document.getElementById('newTargetAmt').value = "";
+        alert("MY new Goal has been set! 🚀");
+    } else {
+        alert("Please write the Goal name and Target correctly!");
+    }
+};
+
+window.updateSavings = function() {
+    const inputField = document.getElementById('addSavingsInput');
+    const amountToAdd = parseInt(inputField.value);
+    
+    if (!isNaN(amountToAdd) && amountToAdd > 0) {
+        savedAmount += amountToAdd;
+        localStorage.setItem('mySavings', savedAmount);
+        updateUI();
+        inputField.value = ""; 
+    }
+};
+
+function updateUI() {
+    let percentage = (savedAmount / targetAmount) * 100;
+    if(percentage > 100) percentage = 100;
+
+    // UI Elements Update
+    document.getElementById('goalTitle').innerText = goalName;
+    document.getElementById('targetAmt').innerText = targetAmount;
+    document.getElementById('savedAmt').innerText = savedAmount;
+    
+    const bar = document.getElementById('progressBar');
+    bar.style.width = percentage + "%";
+    bar.innerText = Math.floor(percentage) + "%";
+    
+    let remaining = targetAmount - savedAmount;
+    const remainingText = document.getElementById('remainingText');
+    
+    if (remaining > 0) {
+        remainingText.innerText = 'Keep it up! Sirf ${remaining} PKR aur chahiye.';
+    } else {
+        remainingText.innerText = "Congratulation!Your goal is successfull! 🥳";
+        bar.style.background = "linear-gradient(90deg, #f1c40f, #f39c12)";
+    }
+}
+</script>
+
